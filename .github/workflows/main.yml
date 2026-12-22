@@ -1,0 +1,49 @@
+name: Compilar APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Preparar o projeto Android
+        run: |
+          npm install
+          mkdir -p www
+          cp index.html node_modules/jszip/dist/jszip.min.js node_modules/@capacitor/core/dist/capacitor.js www/
+          npx cap add android
+          sed -i "s/versionCode 1$/versionCode $((100 + GITHUB_RUN_NUMBER))/; s/versionName \"1.0\"/versionName \"2.0\"/" android/app/build.gradle
+          # mesma assinatura sempre, para atualizar por cima do app instalado
+          mkdir -p ~/.android
+          cp debug.keystore ~/.android/debug.keystore
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('package.json') }}
+      - name: Usar espelho do Maven Central (evita o erro 429)
+        run: |
+          find android node_modules/@capacitor node_modules/@capacitor-community -name '*.gradle' -exec sed -i 's#mavenCentral()#maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }\n        mavenCentral()#g' {} +
+      - name: Compilar
+        run: |
+          cd android
+          chmod +x gradlew
+          for tentativa in 1 2 3 4; do
+            ./gradlew assembleDebug --no-daemon && exit 0
+            echo "Falhou na tentativa $tentativa"
+            [ "$tentativa" -lt 4 ] && sleep $((tentativa * 90))
+          done
+          exit 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: leitor-ia-apk
+          path: android/app/build/outputs/apk/debug/*.apk
